@@ -1,0 +1,11 @@
+streamlit>=1.40
+streamlit-folium>=0.22
+folium>=0.17
+osmnx>=2.0
+networkx>=3.2
+numpy>=1.26
+pandas>=2.1
+openpyxl>=3.1
+psycopg[binary]>=3.2
+requests>=2.31
+streamlit-js-eval>=0.1.7
