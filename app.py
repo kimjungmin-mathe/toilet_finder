@@ -12,12 +12,12 @@ st.set_page_config(page_title="가까운 공공화장실 찾기",
                    page_icon="🚻", layout="wide")
 
 PLACES = {
-    "의정부역": (37.7385, 127.0459),
-    "수원역": (37.2664, 127.0001),
-    "성남 야탑역": (37.4113, 127.1286),
-    "고양 정발산역": (37.6597, 126.7733),
-    "부산역 (OSM 보충 예시)": (35.1151, 129.0422),
+    "의정부 제일시장": (37.7393, 127.0508),
+    "수원 화성행궁 광장": (37.2818, 127.0150),
+    "하남 미사호수공원": (37.5640, 127.1850),
+    "오산 오색시장": (37.1520, 127.0715),
 }
+GYEONGGI = (36.89, 38.29, 126.37, 127.86)
 KIND_NAMES = {
     "signal": "신호 횡단보도",
     "nosignal": "비신호 횡단보도",
@@ -46,14 +46,6 @@ def get_toilets(lat, lon):
     return db.get_toilets(lat, lon, 1.0)
 
 
-@st.cache_data(ttl=86400, show_spinner="OSM 화장실을 찾는 중…")
-def add_osm_toilets(lat, lon):
-    rows = routing.get_osm_toilets(lat, lon)
-    if len(rows) > 0:
-        db.add_osm_toilets(rows)
-    return len(rows)
-
-
 @st.cache_resource(show_spinner="도로망을 받는 중…", max_entries=3)
 def get_road_graph(lat, lon):
     G = routing.get_road_graph(lat, lon)
@@ -71,13 +63,16 @@ def get_corner_graph(lat, lon, speed, signal):
     return routing.build_corner_graph(G, marks, cost)
 
 
+def in_gyeonggi(lat, lon):
+    south, north, west, east = GYEONGGI
+    return south <= lat <= north and west <= lon <= east
+
+
 def toilet_color(t):
     if t["flagged"]:
         return "red"
     if t["source"] == "user":
         return "purple"
-    if t["source"] == "osm":
-        return "gray"
     return "green"
 
 
@@ -101,7 +96,7 @@ prepare_db()
 
 ss = st.session_state
 if "start" not in ss:
-    ss.start = PLACES["의정부역"]
+    ss.start = PLACES["의정부 제일시장"]
     ss.last_click = None
     ss.reported = []
     ss.picked = None
@@ -124,22 +119,16 @@ st.title("🚻 가까운 공공화장실 찾기")
 lat, lon = ss.start
 center_lat, center_lon = round(lat, 2), round(lon, 2)
 
-toilets = get_toilets(lat, lon)
-public = [t for t in toilets if t["source"] != "osm"]
-if len(public) < 3:
-    add_osm_toilets(center_lat, center_lon)
-    get_toilets.clear()
+toilets, candidates, routes = [], [], []
+if in_gyeonggi(lat, lon):
     toilets = get_toilets(lat, lon)
-
-candidates = []
-for t in toilets:
-    if skip_flagged and t["flagged"]:
-        continue
-    candidates.append(t)
-
-speed = speed_kmh / 3.6
-graph = get_corner_graph(center_lat, center_lon, speed, signal)
-routes = routing.find_routes(graph, (lat, lon), candidates, k)
+    for t in toilets:
+        if skip_flagged and t["flagged"]:
+            continue
+        candidates.append(t)
+    speed = speed_kmh / 3.6
+    graph = get_corner_graph(center_lat, center_lon, speed, signal)
+    routes = routing.find_routes(graph, (lat, lon), candidates, k)
 
 left, right = st.columns([3, 2])
 
@@ -178,7 +167,9 @@ with left:
 
 with right:
     st.subheader("가장 빨리 갈 수 있는 화장실")
-    if len(candidates) == 0 and len(toilets) > 0:
+    if not in_gyeonggi(lat, lon):
+        st.warning("경기도 안에서만 안내합니다. 경기도 안을 클릭해 주세요.")
+    elif len(candidates) == 0 and len(toilets) > 0:
         st.warning("주변 화장실이 모두 신고가 많아 제외됐습니다.")
     elif len(routes) == 0:
         st.warning("1km 안에서 갈 수 있는 화장실을 찾지 못했습니다.")
@@ -192,15 +183,15 @@ with right:
             st.caption("건너는 곳: " + ", ".join(names))
         else:
             st.caption("길을 건너지 않아요")
-    st.caption("🟢 공공데이터 · 🟣 사용자 등록 · ⚪ OSM · 🔴 신고 많음")
+    st.caption("🟢 공공데이터 · 🟣 사용자 등록 · 🔴 신고 많음")
 
     tab1, tab2 = st.tabs(["➕ 화장실 등록", "🚩 잘못된 정보 신고"])
     with tab1:
         if ss.message:
             st.success(ss.message)
             ss.message = None
-        if ss.picked is None:
-            st.info("먼저 지도에서 화장실 위치를 클릭하세요.")
+        if ss.picked is None or not in_gyeonggi(*ss.picked):
+            st.info("경기도 안에서 위치를 클릭하세요.")
         else:
             reg_lat, reg_lon = ss.picked
             st.write(f"클릭한 위치 ({reg_lat:.5f}, {reg_lon:.5f})")
